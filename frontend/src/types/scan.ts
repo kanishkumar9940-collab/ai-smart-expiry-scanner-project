@@ -17,6 +17,7 @@ export interface AnalyzeItem {
   source: "printed" | "calculated" | null;
   status: ScanStatus;
   raw_text: string;
+  ai_confidence?: number | null;
   needs_confirmation: boolean;
   needs_correction: boolean;
 }
@@ -26,6 +27,7 @@ export interface AnalyzeResult extends AnalyzeItem {
   invoice_fingerprint: string;
   physical_detection?: PhysicalDetection | null;
   product_analysis?: ProductAnalysis | null;
+  ai_warning?: string | null;
 }
 
 export interface ProductAnalysis {
@@ -65,6 +67,7 @@ export interface ProductPreview {
   other_information: string | null;
   expiry_status: ProductExpiryStatus;
   ocr_confidence: number | null;
+  ai_confidence?: number | null;
   ocr_text: string;
 }
 
@@ -118,7 +121,7 @@ export interface ProductRecord {
 
 export type ProductRecordInput = Omit<
   ProductPreview,
-  "expiry_status" | "bounding_box" | "product_name"
+  "expiry_status" | "bounding_box" | "product_name" | "ai_confidence"
 > & { product_name: string };
 
 export type ProductRecordUpdate = Partial<

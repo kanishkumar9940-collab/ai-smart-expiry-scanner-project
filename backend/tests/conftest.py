@@ -27,6 +27,7 @@ else:
 os.environ["JWT_SECRET"] = "test-secret"
 os.environ["APP_ENV"] = "test"
 os.environ["AUTH_COOKIE_SECURE"] = "false"
+os.environ["GROQ_API_KEY"] = ""
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

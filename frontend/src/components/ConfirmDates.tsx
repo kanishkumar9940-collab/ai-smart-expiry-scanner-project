@@ -120,6 +120,11 @@ export function ConfirmDates({ result, preview, onSave, onCancel, onComplete }: 
 
   return (
     <div className="space-y-6">
+      {result.ai_warning && (
+        <p role="status" className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-soon">
+          {result.ai_warning}
+        </p>
+      )}
       {result.physical_detection && (
         <section className="space-y-2 rounded-xl border bg-white p-4" aria-live="polite">
           <h2 className="font-semibold">Physical product detection</h2>
@@ -158,6 +163,13 @@ export function ConfirmDates({ result, preview, onSave, onCancel, onComplete }: 
         {items.map((item, index) => (
           <fieldset key={index} className="space-y-3 rounded-xl border bg-white p-4">
             <legend className="px-2 font-semibold">Item {index + 1}</legend>
+            {result.items[index]?.ai_confidence != null && (
+              <p className="text-sm text-slate-600">
+                OCR-supported AI confidence: {
+                  Math.round((result.items[index].ai_confidence ?? 0) * 100)
+                }%
+              </p>
+            )}
             <label className="block">
               Product name
               <input

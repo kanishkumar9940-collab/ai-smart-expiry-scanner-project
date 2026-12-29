@@ -21,6 +21,7 @@ from app.schemas.scan import (
 from app.services import (
     date_parser,
     document_service,
+    groq_extraction_service,
     invoice_service,
     product_analysis_service,
     product_detection_service,
@@ -84,6 +85,25 @@ class ScanService:
             )
             raise AppError(code, message, 400) from exc
         items = invoice_service.extract_items(raw_text)
+        ai_warning = None
+        groq_fields: dict[int, groq_extraction_service.GroundedScanFields] = {}
+        if settings.product_detector_mode == "ocr_first" and raw_text.strip():
+            try:
+                groq_fields = groq_extraction_service.extract_fields(raw_text, items)
+            except groq_extraction_service.GroqExtractionError as exc:
+                logger.warning("groq_scan_enrichment_failed: %s", exc)
+                ai_warning = (
+                    f"{exc}. Existing OCR-derived values were preserved."
+                )
+            else:
+                items = [
+                    groq_extraction_service.merge_analyze_item(
+                        item,
+                        groq_fields.get(index),
+                    )
+                    for index, item in enumerate(items)
+                ]
+
         first = items[0]
         physical_detection = None
         product_analysis = None
@@ -142,6 +162,15 @@ class ScanService:
                         else "This file is invalid or unsupported"
                     )
                     raise AppError(code, message, 400) from exc
+        if product_analysis and product_analysis.products and groq_fields:
+            preview = product_analysis.products[0]
+            merged_preview = groq_extraction_service.merge_product_preview(
+                preview,
+                groq_fields.get(0),
+            )
+            product_analysis = product_analysis.model_copy(
+                update={"products": [merged_preview, *product_analysis.products[1:]]}
+            )
         return ScanAnalyzeResponse(
             product_name=first.product_name,
             mfg_date=first.mfg_date,
@@ -154,6 +183,7 @@ class ScanService:
             invoice_fingerprint=invoice_service.fingerprint(raw_text),
             physical_detection=physical_detection,
             product_analysis=product_analysis,
+            ai_warning=ai_warning,
         )
 
     def save(self, user_id: UUID, data: ScanCreate) -> ScanResponse:

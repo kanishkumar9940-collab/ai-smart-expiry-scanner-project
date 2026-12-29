@@ -11,6 +11,7 @@ import type {
 
 interface Props {
   analysis: ProductAnalysis;
+  aiWarning?: string | null;
   image: File | null;
   preview: string;
   onSave: (
@@ -40,6 +41,7 @@ interface Draft {
   ingredients: string;
   other_information: string;
   ocr_confidence: number | null;
+  ai_confidence: number | null;
   ocr_text: string;
 }
 
@@ -62,6 +64,7 @@ function toDraft(item: ProductPreviewItem): Draft {
     ingredients: item.ingredients || "",
     other_information: item.other_information || "",
     ocr_confidence: item.ocr_confidence,
+    ai_confidence: item.ai_confidence ?? null,
     ocr_text: item.ocr_text,
   };
 }
@@ -97,6 +100,7 @@ function fieldClass(value: string) {
 
 export function ProductPreview({
   analysis,
+  aiWarning,
   image,
   preview,
   onSave,
@@ -213,6 +217,11 @@ export function ProductPreview({
         {analysis.message && (
           <p role="status" className="text-soon">{analysis.message}</p>
         )}
+        {aiWarning && (
+          <p role="status" className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-soon">
+            {aiWarning}
+          </p>
+        )}
         {preview && (
           <img
             src={preview}
@@ -240,6 +249,11 @@ export function ProductPreview({
                     ` · ${Math.round(item.detection_confidence * 100)}% detector confidence`}
                   {item.ocr_confidence !== null &&
                     ` · ${Math.round(item.ocr_confidence * 100)}% OCR confidence`}
+                </p>
+              )}
+              {item.ai_confidence !== null && (
+                <p className="text-sm text-slate-600">
+                  OCR-supported AI confidence: {Math.round(item.ai_confidence * 100)}%
                 </p>
               )}
               <div className="grid gap-3 sm:grid-cols-2">

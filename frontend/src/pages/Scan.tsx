@@ -99,6 +99,7 @@ export function Scan() {
       return (
         <ProductPreview
           analysis={result.product_analysis}
+          aiWarning={result.ai_warning}
           image={sourceImage}
           preview={preview}
           onSave={saveProducts}

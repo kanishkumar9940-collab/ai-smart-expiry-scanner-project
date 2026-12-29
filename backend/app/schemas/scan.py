@@ -23,6 +23,7 @@ class AnalyzeItem(BaseModel):
     source: Literal["printed", "calculated"] | None
     status: ScanStatus
     raw_text: str
+    ai_confidence: float | None = Field(default=None, ge=0, le=1)
     needs_confirmation: bool = True
     needs_correction: bool = False
 
@@ -78,6 +79,7 @@ class ProductPreview(BaseModel):
     other_information: str | None = None
     expiry_status: ProductStatus
     ocr_confidence: float | None = Field(default=None, ge=0, le=1)
+    ai_confidence: float | None = Field(default=None, ge=0, le=1)
     ocr_text: str = ""
 
 
@@ -106,6 +108,7 @@ class ScanAnalyzeResponse(AnalyzeItem):
     invoice_fingerprint: str
     physical_detection: PhysicalDetection | None = None
     product_analysis: ProductAnalysis | None = None
+    ai_warning: str | None = None
 
 
 class ProductRecordCreate(BaseModel):

@@ -15,6 +15,10 @@ services:
         value: production
       - key: PRODUCT_DETECTOR_MODE
         value: ocr_first
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET
