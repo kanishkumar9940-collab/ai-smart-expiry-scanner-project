@@ -4,10 +4,16 @@ from fastapi import Request
 
 from app.core.config import settings
 from app.core.errors import AppError
+from app.core.logging import log_origin_rejection
 
 
 def require_same_origin(request: Request) -> None:
-    if request.headers.get("origin") not in settings.allowed_cors_origins:
+    origin = request.headers.get("origin")
+    if origin not in settings.allowed_cors_origins:
+        log_origin_rejection(
+            request,
+            "origin_missing" if origin is None else "origin_not_allowlisted",
+        )
         raise AppError("CSRF_FAILED", "Request origin is not allowed", 403)
 
 

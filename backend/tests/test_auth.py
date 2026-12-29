@@ -6,6 +6,7 @@ import jwt
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
+from app.core.logging import JsonFormatter
 from app.core.security import create_access_token
 from app.main import create_app
 
@@ -258,6 +259,93 @@ def test_explicit_preview_origin_can_bootstrap_csrf_and_register(
 
     assert login.status_code == 200
     assert login.headers["access-control-allow-origin"] == preview_origin
+
+
+def test_production_and_explicit_preview_origins_can_register(monkeypatch):
+    production_origin = "https://ai-smart-expiry-scanner-project-ibw.vercel.app"
+    preview_origin = (
+        "https://ai-smart-expiry-scanner-project-ibwr-32osbm3to-ka-8e70.vercel.app"
+    )
+    monkeypatch.setattr(settings, "cors_origin", production_origin)
+    monkeypatch.setattr(settings, "cors_origin_allowlist", preview_origin)
+
+    with TestClient(create_app()) as origin_client:
+        for index, origin in enumerate((production_origin, preview_origin)):
+            csrf = origin_client.get(
+                "/api/v1/auth/csrf",
+                headers={"Origin": origin},
+            )
+            assert csrf.status_code == 200
+            assert csrf.headers["access-control-allow-origin"] == origin
+
+            registration = origin_client.post(
+                "/api/v1/auth/register",
+                headers={
+                    "Origin": origin,
+                    "X-CSRF-Token": csrf.json()["csrf_token"],
+                },
+                json={
+                    "email": f"allowed-origin-{index}@example.com",
+                    "password": "password123",
+                },
+            )
+            assert registration.status_code == 200
+            assert registration.headers["access-control-allow-origin"] == origin
+            origin_client.cookies.clear()
+
+
+def test_origin_rejection_logs_safe_request_context(client, caplog):
+    csrf_token = client.get(
+        "/api/v1/auth/csrf",
+        headers={"Origin": settings.cors_origin},
+    ).json()["csrf_token"]
+    rejected_origin = "https://untrusted.example"
+
+    with caplog.at_level(logging.WARNING, logger="app.security"):
+        response = client.post(
+            "/api/v1/auth/register",
+            headers={
+                "Origin": rejected_origin,
+                "Referer": "https://untrusted.example/register?token=must-not-be-logged",
+                "Host": "testserver",
+                "X-CSRF-Token": "csrf-header-must-not-be-logged",
+            },
+            json={"email": "rejected@example.com", "password": "password123"},
+        )
+
+    assert response.status_code == 403
+    record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "auth_event", None) == "request_origin_rejected"
+    )
+    assert record.origin == rejected_origin
+    assert record.referer == rejected_origin
+    assert record.host == "testserver"
+    assert record.rejection_reason == "origin_not_allowlisted"
+    formatted = JsonFormatter().format(record)
+    assert csrf_token not in formatted
+    assert "must-not-be-logged" not in formatted
+    assert "csrf-header-must-not-be-logged" not in formatted
+
+
+def test_missing_origin_is_rejected_even_when_referer_is_allowed(client, caplog):
+    with caplog.at_level(logging.WARNING, logger="app.security"):
+        response = client.post(
+            "/api/v1/auth/register",
+            headers={"Referer": settings.cors_origin + "/register"},
+            json={"email": "missing-origin@example.com", "password": "password123"},
+        )
+
+    assert response.status_code == 403
+    record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "auth_event", None) == "request_origin_rejected"
+    )
+    assert record.origin is None
+    assert record.referer == settings.cors_origin
+    assert record.rejection_reason == "origin_missing"
 
 
 def test_csrf_bootstrap_and_login_reject_untrusted_origin(client):
