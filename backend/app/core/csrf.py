@@ -7,7 +7,7 @@ from app.core.errors import AppError
 
 
 def require_same_origin(request: Request) -> None:
-    if request.headers.get("origin") != settings.cors_origin:
+    if request.headers.get("origin") not in settings.allowed_cors_origins:
         raise AppError("CSRF_FAILED", "Request origin is not allowed", 403)
 
 

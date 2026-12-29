@@ -3,22 +3,40 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import jwt
+from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.core.security import create_access_token
+from app.main import create_app
 
 
-def _origin_headers(csrf_token: str | None = None) -> dict[str, str]:
-    headers = {"Origin": settings.cors_origin}
+def _origin_headers(
+    csrf_token: str | None = None,
+    origin: str | None = None,
+) -> dict[str, str]:
+    headers = {"Origin": origin or settings.cors_origin}
     if csrf_token:
         headers["X-CSRF-Token"] = csrf_token
     return headers
 
 
+def _preauth_headers(
+    client: TestClient,
+    origin: str | None = None,
+) -> dict[str, str]:
+    origin = origin or settings.cors_origin
+    response = client.get(
+        "/api/v1/auth/csrf",
+        headers={"Origin": origin},
+    )
+    assert response.status_code == 200
+    return _origin_headers(response.json()["csrf_token"], origin)
+
+
 def test_register_and_login_issue_http_only_cookie_without_exposing_jwt(client):
     registration = client.post(
         "/api/v1/auth/register",
-        headers=_origin_headers(),
+        headers=_preauth_headers(client),
         json={"email": "person@example.com", "password": "password123"},
     )
 
@@ -45,7 +63,7 @@ def test_register_and_login_issue_http_only_cookie_without_exposing_jwt(client):
 
     login = client.post(
         "/api/v1/auth/login",
-        headers=_origin_headers(),
+        headers=_origin_headers(register_body["csrf_token"]),
         json={"email": "person@example.com", "password": "password123"},
     )
     assert login.status_code == 200
@@ -61,7 +79,7 @@ def test_register_and_login_issue_http_only_cookie_without_exposing_jwt(client):
 def test_login_cookie_authenticates_dashboard_request(client):
     registration = client.post(
         "/api/v1/auth/register",
-        headers=_origin_headers(),
+        headers=_preauth_headers(client),
         json={"email": "login-dashboard@example.com", "password": "password123"},
     )
     assert registration.status_code == 200
@@ -69,7 +87,7 @@ def test_login_cookie_authenticates_dashboard_request(client):
 
     login = client.post(
         "/api/v1/auth/login",
-        headers=_origin_headers(),
+        headers=_preauth_headers(client),
         json={"email": "login-dashboard@example.com", "password": "password123"},
     )
 
@@ -91,21 +109,22 @@ def test_login_cookie_authenticates_dashboard_request(client):
 def test_login_diagnostics_are_structured_without_credentials(client, caplog):
     registration = client.post(
         "/api/v1/auth/register",
-        headers=_origin_headers(),
+        headers=_preauth_headers(client),
         json={"email": "safe-log@example.com", "password": "password123"},
     )
     assert registration.status_code == 200
     client.cookies.clear()
+    preauth_headers = _preauth_headers(client)
 
     with caplog.at_level(logging.INFO, logger="app.auth"):
         login = client.post(
             "/api/v1/auth/login",
-            headers=_origin_headers(),
+            headers=preauth_headers,
             json={"email": "safe-log@example.com", "password": "password123"},
         )
         failed_login = client.post(
             "/api/v1/auth/login",
-            headers=_origin_headers(),
+            headers=_origin_headers(login.json()["csrf_token"]),
             json={"email": "safe-log@example.com", "password": "wrong-password"},
         )
 
@@ -136,28 +155,32 @@ def test_registration_is_rate_limited(client):
     for index in range(5):
         response = client.post(
             "/api/v1/auth/register",
-            headers=_origin_headers(),
+            headers=_preauth_headers(client),
             json={"email": f"limited-{index}@example.com", "password": "password123"},
         )
         assert response.status_code == 200
 
     limited = client.post(
         "/api/v1/auth/register",
-        headers=_origin_headers(),
+        headers=_preauth_headers(client),
         json={"email": "limited-5@example.com", "password": "password123"},
     )
     assert limited.status_code == 429
 
 
 def test_bad_login_and_cross_origin_login_are_rejected(client):
+    preauth_headers = _preauth_headers(client)
     missing_user = client.post(
         "/api/v1/auth/login",
-        headers=_origin_headers(),
+        headers=preauth_headers,
         json={"email": "missing@example.com", "password": "password123"},
     )
     cross_origin = client.post(
         "/api/v1/auth/login",
-        headers={"Origin": "https://attacker.example"},
+        headers={
+            "Origin": "https://attacker.example",
+            "X-CSRF-Token": preauth_headers["X-CSRF-Token"],
+        },
         json={"email": "missing@example.com", "password": "password123"},
     )
 
@@ -167,18 +190,108 @@ def test_bad_login_and_cross_origin_login_are_rejected(client):
     assert cross_origin.json()["error"]["code"] == "CSRF_FAILED"
 
 
+def test_login_rejects_missing_or_mismatched_csrf(client):
+    registration = client.post(
+        "/api/v1/auth/register",
+        headers=_preauth_headers(client),
+        json={"email": "csrf-login@example.com", "password": "password123"},
+    )
+    assert registration.status_code == 200
+    client.cookies.clear()
+
+    missing_token = client.post(
+        "/api/v1/auth/login",
+        headers={"Origin": settings.cors_origin},
+        json={"email": "csrf-login@example.com", "password": "password123"},
+    )
+    csrf_headers = _preauth_headers(client)
+    mismatched_token = client.post(
+        "/api/v1/auth/login",
+        headers={**csrf_headers, "X-CSRF-Token": "not-the-cookie-token"},
+        json={"email": "csrf-login@example.com", "password": "password123"},
+    )
+
+    assert missing_token.status_code == 403
+    assert missing_token.json()["error"]["code"] == "CSRF_FAILED"
+    assert mismatched_token.status_code == 403
+    assert mismatched_token.json()["error"]["code"] == "CSRF_FAILED"
+
+
+def test_explicit_preview_origin_can_bootstrap_csrf_and_register(
+    monkeypatch,
+):
+    preview_origin = "https://scanner-preview.vercel.app"
+    monkeypatch.setattr(settings, "cors_origin_allowlist", preview_origin)
+
+    with TestClient(create_app()) as preview_client:
+        csrf = preview_client.get(
+            "/api/v1/auth/csrf",
+            headers={"Origin": preview_origin},
+        )
+        assert csrf.status_code == 200
+        assert csrf.headers["access-control-allow-origin"] == preview_origin
+        assert csrf.headers["access-control-allow-credentials"] == "true"
+
+        registration = preview_client.post(
+            "/api/v1/auth/register",
+            headers={
+                "Origin": preview_origin,
+                "X-CSRF-Token": csrf.json()["csrf_token"],
+            },
+            json={"email": "preview@example.com", "password": "password123"},
+        )
+        assert registration.status_code == 200
+        preview_client.cookies.clear()
+
+        login_csrf = preview_client.get(
+            "/api/v1/auth/csrf",
+            headers={"Origin": preview_origin},
+        ).json()["csrf_token"]
+        login = preview_client.post(
+            "/api/v1/auth/login",
+            headers={
+                "Origin": preview_origin,
+                "X-CSRF-Token": login_csrf,
+            },
+            json={"email": "preview@example.com", "password": "password123"},
+        )
+
+    assert login.status_code == 200
+    assert login.headers["access-control-allow-origin"] == preview_origin
+
+
+def test_csrf_bootstrap_and_login_reject_untrusted_origin(client):
+    untrusted_origin = "https://untrusted.vercel.app"
+    csrf = client.get(
+        "/api/v1/auth/csrf",
+        headers={"Origin": untrusted_origin},
+    )
+    login = client.post(
+        "/api/v1/auth/login",
+        headers={
+            "Origin": untrusted_origin,
+            "X-CSRF-Token": "attacker-controlled",
+        },
+        json={"email": "person@example.com", "password": "password123"},
+    )
+
+    assert csrf.status_code == 403
+    assert login.status_code == 403
+    assert login.json()["error"]["code"] == "CSRF_FAILED"
+
+
 def test_production_cookie_flags_are_secure_host_only_and_path_scoped(
-    client,
     monkeypatch,
 ):
     monkeypatch.setattr(settings, "auth_cookie_secure", True)
     monkeypatch.setattr(settings, "auth_cookie_samesite", "lax")
 
-    response = client.post(
-        "/api/v1/auth/register",
-        headers=_origin_headers(),
-        json={"email": "secure-cookie@example.com", "password": "password123"},
-    )
+    with TestClient(create_app(), base_url="https://testserver") as secure_client:
+        response = secure_client.post(
+            "/api/v1/auth/register",
+            headers=_preauth_headers(secure_client),
+            json={"email": "secure-cookie@example.com", "password": "password123"},
+        )
 
     assert response.status_code == 200
     cookies = response.headers.get_list("set-cookie")
@@ -203,7 +316,7 @@ def test_production_cookie_flags_are_secure_host_only_and_path_scoped(
 def test_cookie_authenticated_mutations_require_csrf(client):
     registration = client.post(
         "/api/v1/auth/register",
-        headers=_origin_headers(),
+        headers=_preauth_headers(client),
         json={"email": "csrf@example.com", "password": "password123"},
     )
     payload = {
@@ -248,7 +361,7 @@ def test_cookie_authenticated_mutations_require_csrf(client):
 def test_logout_clears_cookies_and_revokes_the_jwt(client):
     registration = client.post(
         "/api/v1/auth/register",
-        headers=_origin_headers(),
+        headers=_preauth_headers(client),
         json={"email": "logout@example.com", "password": "password123"},
     )
     token = client.cookies.get(settings.auth_cookie_name)
@@ -270,9 +383,9 @@ def test_logout_clears_cookies_and_revokes_the_jwt(client):
 
 
 def test_logout_revokes_bearer_token(client):
-    client.post(
+    registration = client.post(
         "/api/v1/auth/register",
-        headers=_origin_headers(),
+        headers=_preauth_headers(client),
         json={"email": "bearer-logout@example.com", "password": "password123"},
     )
     token = client.cookies.get(settings.auth_cookie_name)
@@ -285,7 +398,10 @@ def test_logout_revokes_bearer_token(client):
 
     logout = client.post(
         "/api/v1/auth/logout",
-        headers={**_origin_headers(), **bearer_headers},
+        headers={
+            **_origin_headers(registration.json()["csrf_token"]),
+            **bearer_headers,
+        },
     )
     assert logout.status_code == 200
     assert logout.json() == {"logged_out": True}

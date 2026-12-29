@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./expiry.db"
     jwt_secret: str = "dev-only-change-me"
     cors_origin: str = "http://localhost:5173"
+    cors_origin_allowlist: str = ""
     access_token_expire_minutes: int = Field(default=30, ge=1, le=1440)
     auth_cookie_name: str = "expiry_session"
     csrf_cookie_name: str = "expiry_csrf"
@@ -27,6 +28,15 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    @property
+    def allowed_cors_origins(self) -> list[str]:
+        configured = [
+            origin.strip()
+            for origin in self.cors_origin_allowlist.split(",")
+            if origin.strip()
+        ]
+        return list(dict.fromkeys([self.cors_origin, *configured]))
+
     @model_validator(mode="after")
     def validate_auth_cookie_settings(self) -> "Settings":
         if self.auth_cookie_samesite == "none" and not self.auth_cookie_secure:
@@ -40,16 +50,46 @@ class Settings(BaseSettings):
         if self.app_env == "production" and not self.auth_cookie_secure:
             raise ValueError("AUTH_COOKIE_SECURE must be true in production")
         if self.app_env == "production":
-            origin = urlsplit(self.cors_origin)
-            if (
-                origin.scheme != "https"
-                or not origin.netloc
-                or origin.path
-                or origin.query
-                or origin.fragment
-            ):
+            if not _is_exact_origin(self.cors_origin, require_https=True):
                 raise ValueError("CORS_ORIGIN must be an exact HTTPS origin in production")
+            if any(
+                not _is_exact_origin(origin, require_https=True)
+                for origin in self.allowed_cors_origins[1:]
+            ):
+                raise ValueError(
+                    "CORS_ORIGIN_ALLOWLIST must contain exact HTTPS origins without wildcards"
+                )
+        elif any(
+            not _is_exact_origin(origin, require_https=False)
+            for origin in self.allowed_cors_origins
+        ):
+            raise ValueError("CORS origins must be exact origins without wildcards")
         return self
+
+
+def _is_exact_origin(value: str, *, require_https: bool) -> bool:
+    if value != value.strip() or not value:
+        return False
+    try:
+        origin = urlsplit(value)
+        hostname = origin.hostname
+        origin.port
+    except ValueError:
+        return False
+
+    allowed_schemes = {"https"} if require_https else {"http", "https"}
+    return (
+        origin.scheme in allowed_schemes
+        and bool(hostname)
+        and origin.username is None
+        and origin.password is None
+        and "*" not in origin.netloc
+        and not origin.path
+        and not origin.query
+        and not origin.fragment
+        and "?" not in value
+        and "#" not in value
+    )
 
 
 settings = Settings()

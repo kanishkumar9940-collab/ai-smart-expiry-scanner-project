@@ -12,7 +12,12 @@ from app.core.errors import AppError
 from app.core.logging import log_auth_event
 from app.core.rate_limit import limiter
 from app.core.security import decode_access_token_claims
-from app.schemas.auth import AuthRequest, AuthSessionResponse, UserResponse
+from app.schemas.auth import (
+    AuthRequest,
+    AuthSessionResponse,
+    CsrfTokenResponse,
+    UserResponse,
+)
 from app.services.auth_service import AuthService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -26,7 +31,7 @@ def register(
     response: Response,
     db: Session = Depends(get_db),
 ) -> AuthSessionResponse:
-    require_same_origin(request)
+    require_csrf(request)
     user, token = AuthService(db).register(data.email, data.password)
     return _start_session(response, user, token)
 
@@ -40,7 +45,7 @@ def login(
     db: Session = Depends(get_db),
 ) -> AuthSessionResponse:
     try:
-        require_same_origin(request)
+        require_csrf(request)
         user, token = AuthService(db).login(data.email, data.password)
     except AppError as exc:
         log_auth_event(
@@ -56,6 +61,25 @@ def login(
         status_code=200,
     )
     return _start_session(response, user, token)
+
+
+@router.get("/csrf", response_model=CsrfTokenResponse)
+def csrf(request: Request, response: Response) -> CsrfTokenResponse:
+    origin = request.headers.get("origin")
+    if origin is not None:
+        require_same_origin(request)
+    csrf_token = request.cookies.get(settings.csrf_cookie_name)
+    if not csrf_token:
+        csrf_token = secrets.token_urlsafe(32)
+        _set_cookie(
+            response,
+            settings.csrf_cookie_name,
+            csrf_token,
+            max_age=settings.access_token_expire_minutes * 60,
+            httponly=True,
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return CsrfTokenResponse(csrf_token=csrf_token)
 
 
 @router.get("/session", response_model=AuthSessionResponse)

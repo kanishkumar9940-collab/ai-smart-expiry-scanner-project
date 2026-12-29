@@ -35,6 +35,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const sessionRequestId = useRef(0);
 
+  const prepareUnauthenticatedSession = useCallback(
+    async (requestId: number) => {
+      api.setCsrfToken(null);
+      queryClient.clear();
+      setUser(null);
+      try {
+        const csrf = await api.getCsrfToken();
+        if (requestId !== sessionRequestId.current) return;
+        api.setCsrfToken(csrf.csrf_token);
+        setStatus("unauthenticated");
+      } catch (csrfError) {
+        if (requestId !== sessionRequestId.current) return;
+        setError(
+          csrfError instanceof Error
+            ? csrfError.message
+            : "Could not prepare a secure login session",
+        );
+        setStatus("error");
+      }
+    },
+    [queryClient],
+  );
+
   const restoreSession = useCallback(async () => {
     const requestId = ++sessionRequestId.current;
     setStatus("checking");
@@ -47,13 +70,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStatus("authenticated");
     } catch (sessionError) {
       if (requestId !== sessionRequestId.current) return;
+      if (sessionError instanceof ApiError && sessionError.status === 401) {
+        await prepareUnauthenticatedSession(requestId);
+        return;
+      }
       api.setCsrfToken(null);
       queryClient.clear();
       setUser(null);
-      if (sessionError instanceof ApiError && sessionError.status === 401) {
-        setStatus("unauthenticated");
-        return;
-      }
       setError(
         sessionError instanceof Error
           ? sessionError.message
@@ -61,7 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
       setStatus("error");
     }
-  }, [queryClient]);
+  }, [prepareUnauthenticatedSession, queryClient]);
 
   useEffect(() => {
     void restoreSession();
@@ -90,10 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginSession = await action(email, password);
     } catch (authenticationError) {
       if (requestId === sessionRequestId.current) {
-        api.setCsrfToken(null);
-        queryClient.clear();
-        setUser(null);
-        setStatus("unauthenticated");
+        await prepareUnauthenticatedSession(requestId);
       }
       throw authenticationError;
     }
@@ -104,10 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       verifiedSession = await api.getSession();
     } catch (sessionError) {
       if (requestId === sessionRequestId.current) {
-        api.setCsrfToken(null);
-        queryClient.clear();
-        setUser(null);
-        setStatus("unauthenticated");
+        await prepareUnauthenticatedSession(requestId);
       }
       if (sessionError instanceof ApiError && sessionError.status === 401) {
         throw new Error(
@@ -135,16 +152,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function logout() {
     setError("");
+    let loggedOut = false;
     try {
       await api.logout();
+      loggedOut = true;
       api.setCsrfToken(null);
       queryClient.clear();
       setUser(null);
+      setStatus("checking");
+      const csrf = await api.getCsrfToken();
+      api.setCsrfToken(csrf.csrf_token);
       setStatus("unauthenticated");
     } catch (logoutError) {
       setError(
-        logoutError instanceof Error ? logoutError.message : "Could not log out",
+        logoutError instanceof Error
+          ? logoutError.message
+          : "Could not prepare a secure login session",
       );
+      if (loggedOut) setStatus("error");
     }
   }
 

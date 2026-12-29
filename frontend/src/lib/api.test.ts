@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildApiUrl,
   dashboard,
+  getCsrfToken,
   getSession,
   login,
   resolveApiBase,
@@ -98,5 +99,23 @@ describe("API base URL configuration", () => {
     for (const [, options] of fetchMock.mock.calls as [string, RequestInit][]) {
       expect(options.credentials).toBe("include");
     }
+  });
+
+  it("bootstraps a CSRF token through the credentialed API client", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ csrf_token: "bootstrap-token" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getCsrfToken()).resolves.toEqual({
+      csrf_token: "bootstrap-token",
+    });
+
+    const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/api\/v1\/auth\/csrf$/);
+    expect(options.credentials).toBe("include");
   });
 });

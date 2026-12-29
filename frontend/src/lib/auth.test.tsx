@@ -13,6 +13,7 @@ vi.mock("./api", () => ({
     }
   },
   AUTH_UNAUTHORIZED_EVENT: "expiry-scanner:unauthorized",
+  getCsrfToken: vi.fn().mockResolvedValue({ csrf_token: "bootstrap-csrf" }),
   getSession: vi.fn(),
   login: vi.fn(),
   logout: vi.fn(),
@@ -48,6 +49,11 @@ function LoginAction() {
       <p>{message}</p>
     </>
   );
+}
+
+function LogoutAction() {
+  const auth = useAuth();
+  return <button onClick={() => void auth.logout()}>Log out</button>;
 }
 
 test("waits for session verification and clears state on an expired-session response", async () => {
@@ -87,6 +93,7 @@ test("waits for session verification and clears state on an expired-session resp
 });
 
 test("verifies the cookie-backed session before marking login authenticated", async () => {
+  vi.mocked(api.getCsrfToken).mockClear();
   vi.mocked(api.getSession).mockReset();
   vi.mocked(api.login).mockReset();
   const loginResponse = {
@@ -116,10 +123,14 @@ test("verifies the cookie-backed session before marking login authenticated", as
   expect(await screen.findByText("authenticated")).toBeInTheDocument();
   expect(screen.getByText("person@example.com")).toBeInTheDocument();
   expect(api.getSession).toHaveBeenCalledTimes(2);
+  expect(api.getCsrfToken).toHaveBeenCalledTimes(1);
   expect(api.setCsrfToken).toHaveBeenLastCalledWith("verified-csrf");
 });
 
 test("does not accept a login response when the browser session cookie is absent", async () => {
+  vi.mocked(api.getCsrfToken).mockReset().mockResolvedValue({
+    csrf_token: "bootstrap-csrf",
+  });
   vi.mocked(api.getSession).mockReset();
   vi.mocked(api.login).mockReset();
   vi.mocked(api.getSession)
@@ -148,10 +159,13 @@ test("does not accept a login response when the browser session cookie is absent
     ),
   ).toBeInTheDocument();
   expect(screen.getByText("unauthenticated")).toBeInTheDocument();
-  expect(api.setCsrfToken).toHaveBeenLastCalledWith(null);
+  expect(api.getCsrfToken).toHaveBeenCalledTimes(2);
+  expect(api.setCsrfToken).toHaveBeenLastCalledWith("bootstrap-csrf");
 });
 
 test("a missing session is treated as unauthenticated after verification", async () => {
+  vi.mocked(api.getCsrfToken).mockClear();
+  vi.mocked(api.getSession).mockReset();
   vi.mocked(api.getSession).mockRejectedValueOnce(new api.ApiError("Unauthorized", 401));
   const queryClient = new QueryClient();
 
@@ -164,5 +178,66 @@ test("a missing session is treated as unauthenticated after verification", async
   );
 
   expect(await screen.findByText("unauthenticated")).toBeInTheDocument();
-  expect(api.setCsrfToken).toHaveBeenLastCalledWith(null);
+  expect(api.getCsrfToken).toHaveBeenCalledTimes(1);
+  expect(api.setCsrfToken).toHaveBeenLastCalledWith("bootstrap-csrf");
+});
+
+test("refreshes the pre-auth CSRF token after rejected credentials", async () => {
+  vi.mocked(api.getCsrfToken).mockReset().mockResolvedValue({
+    csrf_token: "bootstrap-csrf",
+  });
+  vi.mocked(api.getSession).mockReset();
+  vi.mocked(api.getSession).mockRejectedValueOnce(
+    new api.ApiError("Unauthorized", 401),
+  );
+  vi.mocked(api.login).mockReset();
+  vi.mocked(api.login).mockRejectedValueOnce(
+    new api.ApiError("Invalid credentials", 401),
+  );
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AuthProvider>
+        <AuthStatus />
+        <LoginAction />
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("unauthenticated")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+  expect(await screen.findByText("Invalid credentials")).toBeInTheDocument();
+  expect(screen.getByText("unauthenticated")).toBeInTheDocument();
+  expect(api.getCsrfToken).toHaveBeenCalledTimes(2);
+  expect(api.setCsrfToken).toHaveBeenLastCalledWith("bootstrap-csrf");
+});
+
+test("refreshes the pre-auth CSRF token after logout clears cookies", async () => {
+  vi.mocked(api.getCsrfToken).mockReset().mockResolvedValue({
+    csrf_token: "bootstrap-csrf",
+  });
+  vi.mocked(api.getSession).mockReset();
+  vi.mocked(api.getSession).mockResolvedValueOnce({
+    user: { id: "user-4", email: "person@example.com" },
+    csrf_token: "authenticated-csrf",
+  });
+  vi.mocked(api.logout).mockReset();
+  vi.mocked(api.logout).mockResolvedValueOnce({ logged_out: true });
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AuthProvider>
+        <AuthStatus />
+        <LogoutAction />
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("authenticated")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+
+  expect(await screen.findByText("unauthenticated")).toBeInTheDocument();
+  expect(api.getCsrfToken).toHaveBeenCalledTimes(1);
+  expect(api.setCsrfToken).toHaveBeenLastCalledWith("bootstrap-csrf");
 });

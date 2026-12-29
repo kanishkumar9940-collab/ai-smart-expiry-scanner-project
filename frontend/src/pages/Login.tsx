@@ -45,12 +45,24 @@ export function Login() {
           onChange={(event) => setPassword(event.target.value)}
           className="min-h-11 w-full rounded border px-3"
         />
+        {auth.status === "error" && (
+          <div role="alert" className="space-y-2">
+            <p>{auth.error}</p>
+            <button type="button" onClick={() => void auth.retrySession()}>
+              Retry secure session setup
+            </button>
+          </div>
+        )}
         {error && <p className="text-expired">{error}</p>}
         <button
-          disabled={busy}
+          disabled={busy || auth.status === "checking" || auth.status === "error"}
           className="min-h-11 w-full rounded-lg bg-primary text-white disabled:opacity-60"
         >
-          {busy ? "Logging in..." : "Login"}
+          {busy
+            ? "Logging in..."
+            : auth.status === "checking"
+              ? "Preparing secure session..."
+              : "Login"}
         </button>
       </form>
       <p>

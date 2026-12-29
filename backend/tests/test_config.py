@@ -109,3 +109,43 @@ def test_production_requires_an_exact_https_cors_origin():
             auth_cookie_secure=True,
             cors_origin="http://localhost:5173",
         )
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://*.vercel.app",
+        "https://app.example/path",
+        "https://app.example/",
+        "https://user:pass@app.example",
+        "https://app.example:invalid",
+        "https://app.example?",
+        "https://app.example#",
+    ],
+)
+def test_production_rejects_non_exact_preview_origins(origin):
+    with pytest.raises(ValidationError, match="CORS_ORIGIN_ALLOWLIST"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            jwt_secret="production-secret",
+            auth_cookie_secure=True,
+            cors_origin="https://app.example",
+            cors_origin_allowlist=origin,
+        )
+
+
+def test_production_accepts_explicit_https_preview_origin():
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        jwt_secret="production-secret",
+        auth_cookie_secure=True,
+        cors_origin="https://app.example",
+        cors_origin_allowlist="https://app-preview.vercel.app",
+    )
+
+    assert settings.allowed_cors_origins == [
+        "https://app.example",
+        "https://app-preview.vercel.app",
+    ]

@@ -46,12 +46,24 @@ export function Register() {
           onChange={(event) => setPassword(event.target.value)}
           className="min-h-11 w-full rounded border px-3"
         />
+        {auth.status === "error" && (
+          <div role="alert" className="space-y-2">
+            <p>{auth.error}</p>
+            <button type="button" onClick={() => void auth.retrySession()}>
+              Retry secure session setup
+            </button>
+          </div>
+        )}
         {error && <p className="text-expired">{error}</p>}
         <button
-          disabled={busy}
+          disabled={busy || auth.status === "checking" || auth.status === "error"}
           className="min-h-11 w-full rounded-lg bg-primary text-white disabled:opacity-60"
         >
-          {busy ? "Creating account..." : "Register"}
+          {busy
+            ? "Creating account..."
+            : auth.status === "checking"
+              ? "Preparing secure session..."
+              : "Register"}
         </button>
       </form>
       <p>

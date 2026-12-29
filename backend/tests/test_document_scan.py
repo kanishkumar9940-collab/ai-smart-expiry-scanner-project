@@ -40,9 +40,16 @@ def test_document_scan_enhances_image_when_no_page_boundary_is_found():
 
 
 def test_document_process_endpoint_requires_auth_and_returns_processed_image(client):
+    csrf = client.get(
+        "/api/v1/auth/csrf",
+        headers={"Origin": settings.cors_origin},
+    ).json()["csrf_token"]
     registration = client.post(
         "/api/v1/auth/register",
-        headers={"Origin": settings.cors_origin},
+        headers={
+            "Origin": settings.cors_origin,
+            "X-CSRF-Token": csrf,
+        },
         json={"email": "document@example.com", "password": "password123"},
     )
     headers = {
@@ -69,9 +76,16 @@ def test_document_process_endpoint_requires_auth_and_returns_processed_image(cli
 
 
 def test_document_detection_header_is_exposed_to_frontend_origin(client):
+    csrf = client.get(
+        "/api/v1/auth/csrf",
+        headers={"Origin": settings.cors_origin},
+    ).json()["csrf_token"]
     registration = client.post(
         "/api/v1/auth/register",
-        headers={"Origin": settings.cors_origin},
+        headers={
+            "Origin": settings.cors_origin,
+            "X-CSRF-Token": csrf,
+        },
         json={"email": "cors@example.com", "password": "password123"},
     )
     response = client.post(

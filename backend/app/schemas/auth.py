@@ -32,3 +32,7 @@ class AuthSessionResponse(BaseModel):
     user: UserResponse
     csrf_token: str
 
+
+class CsrfTokenResponse(BaseModel):
+    csrf_token: str
+

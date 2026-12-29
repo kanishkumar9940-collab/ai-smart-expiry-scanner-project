@@ -20,9 +20,16 @@ from app.services.upload_service import MAX_REQUEST_BYTES
 
 
 def auth_headers(client, email):
+    csrf = client.get(
+        "/api/v1/auth/csrf",
+        headers={"Origin": settings.cors_origin},
+    ).json()["csrf_token"]
     response = client.post(
         "/api/v1/auth/register",
-        headers={"Origin": settings.cors_origin},
+        headers={
+            "Origin": settings.cors_origin,
+            "X-CSRF-Token": csrf,
+        },
         json={"email": email, "password": "password123"},
     )
     token = create_access_token(response.json()["user"]["id"])

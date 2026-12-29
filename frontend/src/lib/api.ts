@@ -65,6 +65,10 @@ export interface AuthSession {
   csrf_token: string;
 }
 
+export interface CsrfToken {
+  csrf_token: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -132,6 +136,10 @@ export function login(email: string, password: string) {
     method: "POST",
     body: JSON.stringify({ email, password }),
   });
+}
+
+export function getCsrfToken() {
+  return request<CsrfToken>("/auth/csrf");
 }
 
 export function getSession() {

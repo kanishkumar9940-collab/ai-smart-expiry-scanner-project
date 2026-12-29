@@ -11,9 +11,16 @@ from app.core.security import create_access_token
 
 
 def _auth_headers(client, email: str) -> dict[str, str]:
+    csrf = client.get(
+        "/api/v1/auth/csrf",
+        headers={"Origin": settings.cors_origin},
+    ).json()["csrf_token"]
     response = client.post(
         "/api/v1/auth/register",
-        headers={"Origin": settings.cors_origin},
+        headers={
+            "Origin": settings.cors_origin,
+            "X-CSRF-Token": csrf,
+        },
         json={"email": email, "password": "password123"},
     )
     user_id = UUID(response.json()["user"]["id"])
