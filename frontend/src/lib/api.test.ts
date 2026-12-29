@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildApiUrl,
+  dashboard,
+  getSession,
   login,
   resolveApiBase,
   setCsrfToken,
@@ -72,5 +74,29 @@ describe("API base URL configuration", () => {
     expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/v1\/auth\/login$/);
     expect(options.credentials).toBe("include");
     expect(new Headers(options.headers).get("X-CSRF-Token")).toBe("csrf-token");
+  });
+
+  it("includes cookies for session verification and dashboard requests", async () => {
+    const fetchMock = vi.fn().mockImplementation(
+      () =>
+        Promise.resolve(
+          new Response("{}", {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getSession();
+    await dashboard();
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      expect.stringMatching(/\/api\/v1\/auth\/session$/),
+      expect.stringMatching(/\/api\/v1\/dashboard\/summary$/),
+    ]);
+    for (const [, options] of fetchMock.mock.calls as [string, RequestInit][]) {
+      expect(options.credentials).toBe("include");
+    }
   });
 });

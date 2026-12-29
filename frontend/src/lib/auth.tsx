@@ -1,4 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -26,16 +33,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("checking");
   const [user, setUser] = useState<AuthUser | null>(null);
   const [error, setError] = useState("");
+  const sessionRequestId = useRef(0);
 
   const restoreSession = useCallback(async () => {
+    const requestId = ++sessionRequestId.current;
     setStatus("checking");
     setError("");
     try {
       const session = await api.getSession();
+      if (requestId !== sessionRequestId.current) return;
       api.setCsrfToken(session.csrf_token);
       setUser(session.user);
       setStatus("authenticated");
     } catch (sessionError) {
+      if (requestId !== sessionRequestId.current) return;
       api.setCsrfToken(null);
       queryClient.clear();
       setUser(null);
@@ -55,6 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void restoreSession();
     function handleUnauthorized() {
+      sessionRequestId.current += 1;
       api.setCsrfToken(null);
       queryClient.clear();
       setUser(null);
@@ -70,10 +82,53 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     email: string,
     password: string,
   ) {
-    const session = await action(email, password);
+    const requestId = ++sessionRequestId.current;
+    setStatus("checking");
+    setError("");
+    let loginSession: api.AuthSession;
+    try {
+      loginSession = await action(email, password);
+    } catch (authenticationError) {
+      if (requestId === sessionRequestId.current) {
+        api.setCsrfToken(null);
+        queryClient.clear();
+        setUser(null);
+        setStatus("unauthenticated");
+      }
+      throw authenticationError;
+    }
+
+    api.setCsrfToken(loginSession.csrf_token);
+    let verifiedSession: api.AuthSession;
+    try {
+      verifiedSession = await api.getSession();
+    } catch (sessionError) {
+      if (requestId === sessionRequestId.current) {
+        api.setCsrfToken(null);
+        queryClient.clear();
+        setUser(null);
+        setStatus("unauthenticated");
+      }
+      if (sessionError instanceof ApiError && sessionError.status === 401) {
+        throw new Error(
+          "The login response was received, but the browser did not establish the authenticated session. Check the same-origin API proxy and VITE_API_URL configuration.",
+          { cause: sessionError },
+        );
+      }
+      throw sessionError;
+    }
+    if (requestId !== sessionRequestId.current) return;
+    if (verifiedSession.user.id !== loginSession.user.id) {
+      api.setCsrfToken(null);
+      queryClient.clear();
+      setUser(null);
+      setStatus("unauthenticated");
+      throw new Error("The authenticated session does not match the login account.");
+    }
+
     queryClient.clear();
-    api.setCsrfToken(session.csrf_token);
-    setUser(session.user);
+    api.setCsrfToken(verifiedSession.csrf_token);
+    setUser(verifiedSession.user);
     setError("");
     setStatus("authenticated");
   }

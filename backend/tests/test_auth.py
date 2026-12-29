@@ -57,6 +57,36 @@ def test_register_and_login_issue_http_only_cookie_without_exposing_jwt(client):
     )
 
 
+def test_login_cookie_authenticates_dashboard_request(client):
+    registration = client.post(
+        "/api/v1/auth/register",
+        headers=_origin_headers(),
+        json={"email": "login-dashboard@example.com", "password": "password123"},
+    )
+    assert registration.status_code == 200
+    client.cookies.clear()
+
+    login = client.post(
+        "/api/v1/auth/login",
+        headers=_origin_headers(),
+        json={"email": "login-dashboard@example.com", "password": "password123"},
+    )
+
+    assert login.status_code == 200
+    assert login.json()["csrf_token"]
+    assert "access_token" not in login.json()
+    auth_cookie = next(
+        cookie
+        for cookie in login.headers.get_list("set-cookie")
+        if cookie.startswith(f"{settings.auth_cookie_name}=")
+    )
+    assert "httponly" in auth_cookie.lower()
+    assert "path=/api/v1" in auth_cookie.lower()
+    assert client.cookies.get(settings.auth_cookie_name)
+    dashboard = client.get("/api/v1/dashboard/summary")
+    assert dashboard.status_code == 200
+
+
 def test_registration_is_rate_limited(client):
     for index in range(5):
         response = client.post(
@@ -92,9 +122,12 @@ def test_bad_login_and_cross_origin_login_are_rejected(client):
     assert cross_origin.json()["error"]["code"] == "CSRF_FAILED"
 
 
-def test_production_cookie_flags_support_cross_site_https(client, monkeypatch):
+def test_production_cookie_flags_are_secure_host_only_and_path_scoped(
+    client,
+    monkeypatch,
+):
     monkeypatch.setattr(settings, "auth_cookie_secure", True)
-    monkeypatch.setattr(settings, "auth_cookie_samesite", "none")
+    monkeypatch.setattr(settings, "auth_cookie_samesite", "lax")
 
     response = client.post(
         "/api/v1/auth/register",
@@ -117,7 +150,9 @@ def test_production_cookie_flags_support_cross_site_https(client, monkeypatch):
     for cookie in (auth_cookie, csrf_cookie):
         assert "secure" in cookie.lower()
         assert "httponly" in cookie.lower()
-        assert "samesite=none" in cookie.lower()
+        assert "samesite=lax" in cookie.lower()
+        assert "path=/api/v1" in cookie.lower()
+        assert "domain=" not in cookie.lower()
 
 
 def test_cookie_authenticated_mutations_require_csrf(client):
