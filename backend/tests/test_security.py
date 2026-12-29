@@ -30,6 +30,15 @@ def test_health_endpoints(client):
     assert ready.json() == {"status": "ready", "database": "ok"}
 
 
+def test_render_host_is_allowed(client):
+    response = client.get(
+        "/api/v1/health",
+        headers={"Host": "ai-smart-expiry-scanner-project.onrender.com"},
+    )
+
+    assert response.status_code == 200
+
+
 def test_untrusted_host_is_rejected(client):
     response = client.get("/api/v1/health", headers={"Host": "attacker.example"})
 

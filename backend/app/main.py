@@ -43,7 +43,11 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=["X-Document-Detected"],
     )
-    trusted_hosts = ["localhost", "127.0.0.1"]
+    trusted_hosts = [
+        "localhost",
+        "127.0.0.1",
+        "ai-smart-expiry-scanner-project.onrender.com",
+    ]
     if settings.app_env == "test":
         trusted_hosts.append("testserver")
     application.add_middleware(
