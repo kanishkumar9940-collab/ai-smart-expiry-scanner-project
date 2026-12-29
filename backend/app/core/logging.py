@@ -14,10 +14,38 @@ class JsonFormatter(logging.Formatter):
             "level": record.levelname,
             "message": record.getMessage(),
         }
-        for key in ("request_id", "method", "path", "status_code", "duration_ms"):
+        for key in (
+            "request_id",
+            "method",
+            "path",
+            "status_code",
+            "duration_ms",
+            "auth_event",
+            "auth_reason",
+        ):
             if hasattr(record, key):
                 payload[key] = getattr(record, key)
         return json.dumps(payload)
+
+
+def log_auth_event(
+    request: Request,
+    event: str,
+    *,
+    status_code: int,
+    reason: str | None = None,
+) -> None:
+    extra = {
+        "request_id": getattr(request.state, "request_id", None),
+        "method": request.method,
+        "path": request.url.path,
+        "status_code": status_code,
+        "auth_event": event,
+    }
+    if reason is not None:
+        extra["auth_reason"] = reason
+    level = logging.WARNING if status_code >= 400 else logging.INFO
+    logging.getLogger("app.auth").log(level, event, extra=extra)
 
 
 def configure_logging() -> None:
@@ -32,6 +60,7 @@ def configure_logging() -> None:
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         request_id = request.headers.get("X-Request-ID", str(uuid4()))
+        request.state.request_id = request_id
         started = time.perf_counter()
         response = await call_next(request)
         duration_ms = round((time.perf_counter() - started) * 1000, 2)

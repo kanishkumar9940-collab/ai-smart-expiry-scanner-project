@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -85,6 +86,50 @@ def test_login_cookie_authenticates_dashboard_request(client):
     assert client.cookies.get(settings.auth_cookie_name)
     dashboard = client.get("/api/v1/dashboard/summary")
     assert dashboard.status_code == 200
+
+
+def test_login_diagnostics_are_structured_without_credentials(client, caplog):
+    registration = client.post(
+        "/api/v1/auth/register",
+        headers=_origin_headers(),
+        json={"email": "safe-log@example.com", "password": "password123"},
+    )
+    assert registration.status_code == 200
+    client.cookies.clear()
+
+    with caplog.at_level(logging.INFO, logger="app.auth"):
+        login = client.post(
+            "/api/v1/auth/login",
+            headers=_origin_headers(),
+            json={"email": "safe-log@example.com", "password": "password123"},
+        )
+        failed_login = client.post(
+            "/api/v1/auth/login",
+            headers=_origin_headers(),
+            json={"email": "safe-log@example.com", "password": "wrong-password"},
+        )
+
+    assert login.status_code == 200
+    assert failed_login.status_code == 401
+    success_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "auth_event", None) == "authentication_login_succeeded"
+    )
+    failure_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "auth_event", None) == "authentication_login_failed"
+    )
+    assert success_record.status_code == 200
+    assert failure_record.status_code == 401
+    assert failure_record.auth_reason == "invalid_credentials"
+    assert success_record.request_id
+    diagnostic_output = caplog.text
+    assert "wrong-password" not in diagnostic_output
+    assert "password123" not in diagnostic_output
+    assert login.json()["csrf_token"] not in diagnostic_output
+    assert login.cookies.get(settings.auth_cookie_name) not in diagnostic_output
 
 
 def test_registration_is_rate_limited(client):

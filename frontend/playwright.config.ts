@@ -3,8 +3,8 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const apiPort = 8011;
-const frontendPort = 5174;
+const apiPort = Number(process.env.E2E_API_PORT || 8011);
+const frontendPort = Number(process.env.E2E_FRONTEND_PORT || 5174);
 const runId = `${process.pid}-${Date.now()}`;
 const tempDirectory = join(tmpdir(), `expiry-scanner-e2e-${runId}`);
 const databasePath = join(tempDirectory, "expiry.db");
@@ -38,9 +38,12 @@ export default defineConfig({
       url: `http://127.0.0.1:${apiPort}/api/v1/health`,
       reuseExistingServer: false,
       env: {
+        APP_ENV: "development",
         DATABASE_URL: databaseUrl,
         JWT_SECRET: `e2e-${runId}`,
         CORS_ORIGIN: `http://127.0.0.1:${frontendPort}`,
+        AUTH_COOKIE_SECURE: "false",
+        AUTH_COOKIE_SAMESITE: "lax",
         E2E_API_PORT: String(apiPort),
         PRODUCT_IMAGE_DIRECTORY: join(tempDirectory, "product-images"),
         OLLAMA_BASE_URL: "http://127.0.0.1:11434",

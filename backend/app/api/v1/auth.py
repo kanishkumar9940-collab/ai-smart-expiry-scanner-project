@@ -8,6 +8,8 @@ from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.csrf import require_csrf, require_same_origin
 from app.core.database import get_db
+from app.core.errors import AppError
+from app.core.logging import log_auth_event
 from app.core.rate_limit import limiter
 from app.core.security import decode_access_token_claims
 from app.schemas.auth import AuthRequest, AuthSessionResponse, UserResponse
@@ -37,8 +39,22 @@ def login(
     data: AuthRequest,
     db: Session = Depends(get_db),
 ) -> AuthSessionResponse:
-    require_same_origin(request)
-    user, token = AuthService(db).login(data.email, data.password)
+    try:
+        require_same_origin(request)
+        user, token = AuthService(db).login(data.email, data.password)
+    except AppError as exc:
+        log_auth_event(
+            request,
+            "authentication_login_failed",
+            status_code=exc.status_code,
+            reason=exc.code.lower(),
+        )
+        raise
+    log_auth_event(
+        request,
+        "authentication_login_succeeded",
+        status_code=200,
+    )
     return _start_session(response, user, token)
 
 
