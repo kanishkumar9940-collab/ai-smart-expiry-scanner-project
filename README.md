@@ -492,3 +492,7 @@ PostgreSQL later. Set `JWT_SECRET` to a long random value for a real deployment.
 
 - Measure accuracy with at least 100 real package photos.
 - Re-check free-tier limits before the demo.
+#   a i - s m a r t - e x p i r y - s c a n n e r  
+ #   a i - s m a r t - e x p i r y - d a t a - s c a n n e r  
+ #   a i - s m a r t - e x p i r y - s c a n n e r  
+ 
