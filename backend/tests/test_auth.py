@@ -6,7 +6,7 @@ import jwt
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
-from app.core.logging import JsonFormatter
+from app.core.logging import JsonFormatter, _header_for_log, _origin_for_log
 from app.core.security import create_access_token
 from app.main import create_app
 
@@ -327,6 +327,18 @@ def test_origin_rejection_logs_safe_request_context(client, caplog):
     assert csrf_token not in formatted
     assert "must-not-be-logged" not in formatted
     assert "csrf-header-must-not-be-logged" not in formatted
+
+
+def test_origin_log_fields_are_sanitized_and_bounded():
+    assert _origin_for_log("https://preview.example/path?token=hidden") == (
+        "https://preview.example"
+    )
+    assert _origin_for_log("https://user:password@preview.example") == (
+        "<invalid-origin>"
+    )
+    assert _origin_for_log("x" * 513) == "<invalid-origin>"
+    assert _header_for_log("safe\r\nforged") == "safe??forged"
+    assert _header_for_log("x" * 513) == "x" * 512
 
 
 def test_missing_origin_is_rejected_even_when_referer_is_allowed(client, caplog):

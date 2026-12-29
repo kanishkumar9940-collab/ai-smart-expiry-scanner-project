@@ -1,10 +1,36 @@
 import json
 import logging
 import time
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
+
+
+def _origin_for_log(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if len(value) > 512 or any(not char.isprintable() for char in value):
+        return "<invalid-origin>"
+    try:
+        parts = urlsplit(value)
+        hostname = parts.hostname
+        port = parts.port
+    except ValueError:
+        return "<invalid-origin>"
+    if not parts.scheme or not hostname or parts.username or parts.password:
+        return "<invalid-origin>"
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    if port is not None:
+        host = f"{host}:{port}"
+    return _header_for_log(f"{parts.scheme}://{host}")
+
+
+def _header_for_log(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return "".join(char if char.isprintable() else "?" for char in value[:512])
 
 
 class JsonFormatter(logging.Formatter):
@@ -22,6 +48,10 @@ class JsonFormatter(logging.Formatter):
             "duration_ms",
             "auth_event",
             "auth_reason",
+            "origin",
+            "referer",
+            "host",
+            "rejection_reason",
         ):
             if hasattr(record, key):
                 payload[key] = getattr(record, key)
@@ -46,6 +76,23 @@ def log_auth_event(
         extra["auth_reason"] = reason
     level = logging.WARNING if status_code >= 400 else logging.INFO
     logging.getLogger("app.auth").log(level, event, extra=extra)
+
+
+def log_origin_rejection(request: Request, reason: str) -> None:
+    logging.getLogger("app.security").warning(
+        "request_origin_rejected",
+        extra={
+            "request_id": getattr(request.state, "request_id", None),
+            "method": request.method,
+            "path": request.url.path,
+            "status_code": 403,
+            "auth_event": "request_origin_rejected",
+            "origin": _origin_for_log(request.headers.get("origin")),
+            "referer": _origin_for_log(request.headers.get("referer")),
+            "host": _header_for_log(request.headers.get("host")),
+            "rejection_reason": reason,
+        },
+    )
 
 
 def configure_logging() -> None:
